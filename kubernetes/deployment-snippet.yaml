@@ -1,0 +1,109 @@
+# Kubernetes Deployment snippet for ComfyUI with MQTT Node
+# This is a reference implementation showing how to integrate the MQTT node
+# Adapt this to your specific deployment structure
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: comfyui
+  labels:
+    app: comfyui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: comfyui
+  template:
+    metadata:
+      labels:
+        app: comfyui
+    spec:
+      # InitContainer to install MQTT node
+      initContainers:
+        - name: install-mqtt-node
+          image: busybox:latest
+          command:
+            - sh
+            - -c
+            - |
+              echo "Installing ComfyUI MQTT Node..."
+              mkdir -p /comfyui/custom_nodes/comfyui-mqtt-node
+              cp -v /mqtt-node-source/* /comfyui/custom_nodes/comfyui-mqtt-node/
+              chmod -R 755 /comfyui/custom_nodes/comfyui-mqtt-node
+              echo "MQTT Node installation complete"
+              ls -la /comfyui/custom_nodes/comfyui-mqtt-node/
+          volumeMounts:
+            - name: mqtt-node-config
+              mountPath: /mqtt-node-source
+            - name: custom-nodes
+              mountPath: /comfyui/custom_nodes
+
+        - name: install-mqtt-dependencies
+          # IMPORTANT: Use the same image as your main ComfyUI container
+          # This ensures Python version and dependencies match
+          image: your-registry/comfyui:latest  # Replace with your actual image
+          command:
+            - sh
+            - -c
+            - |
+              echo "Installing MQTT Python dependencies..."
+              pip install --no-cache-dir --target /comfyui/custom_nodes/comfyui-mqtt-node paho-mqtt>=1.6.1
+              # Note: Pillow and numpy should already be in ComfyUI base image
+              # If not, add them here:
+              # pip install --no-cache-dir Pillow>=9.0.0 numpy>=1.20.0
+              echo "Dependencies installed"
+          volumeMounts:
+            - name: custom-nodes
+              mountPath: /comfyui/custom_nodes
+
+      # Main ComfyUI container
+      containers:
+        - name: comfyui
+          image: your-registry/comfyui:latest  # Replace with your actual image
+          ports:
+            - containerPort: 8188
+              name: http
+          volumeMounts:
+            - name: custom-nodes
+              mountPath: /app/custom_nodes  # Adjust to your ComfyUI installation path
+            # Add other volume mounts as needed (models, outputs, etc.)
+
+          # Optional: Environment variables for MQTT credentials
+          env:
+            - name: MQTT_BROKER_URL
+              value: "mqtt-broker.default.svc.cluster.local"
+            - name: MQTT_BROKER_PORT
+              value: "1883"
+            # For sensitive data, use secrets:
+            - name: MQTT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mqtt-credentials
+                  key: username
+            - name: MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mqtt-credentials
+                  key: password
+
+      # Volume definitions
+      volumes:
+        - name: mqtt-node-config
+          configMap:
+            name: comfyui-mqtt-node
+        - name: custom-nodes
+          emptyDir: {}
+          # Or for persistence:
+          # persistentVolumeClaim:
+          #   claimName: comfyui-custom-nodes-pvc
+
+---
+# Optional: Secret for MQTT credentials
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mqtt-credentials
+type: Opaque
+stringData:
+  username: your-mqtt-username
+  password: your-mqtt-password
